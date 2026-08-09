@@ -1,0 +1,5 @@
+package com.jalkrantikus.api.user.service;
+import static org.junit.jupiter.api.Assertions.*; import static org.mockito.Mockito.*; import java.time.Clock; import java.util.Optional; import com.jalkrantikus.api.user.dto.ProfileDtos.UpdateProfileRequest; import com.jalkrantikus.api.user.model.User; import com.jalkrantikus.api.user.repository.UserRepository; import org.junit.jupiter.api.Test;
+class UserServiceTest {
+ @Test void updatesOnlyUserIdentifiedByAuthentication(){UserRepository repo=mock(UserRepository.class);User user=new User();user.setId("mine");user.setMobileNumber("9876543210");when(repo.findById("mine")).thenReturn(Optional.of(user));when(repo.save(any())).thenAnswer(x->x.getArgument(0));UserService service=new UserService(repo,Clock.systemUTC());var result=service.update("mine",new UpdateProfileRequest(" Dnyan ","Patil","Diksal","Kalamb","Dharashiv","Maharashtra","413507"));assertTrue(result.profileCompleted());assertEquals("Dnyan",result.firstName());verify(repo,never()).findById("someone-else");}
+}
