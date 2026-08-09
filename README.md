@@ -17,7 +17,18 @@ export JWT_SECRET="$(openssl rand -base64 48)"
 mvn spring-boot:run -Dspring-boot.run.profiles=dev
 ```
 
-Swagger UI is at `http://localhost:8080/swagger-ui.html`; the OpenAPI document is at `/v3/api-docs`.
+## API documentation
+
+With the application running, open Swagger UI at
+`http://localhost:8080/swagger-ui.html`. The UI documents the `/api/**`
+endpoints and includes an **Authorize** button for calling protected endpoints
+with the JWT returned by `/api/auth/verify-otp`. Paste the token into the bearer
+authorization dialog; the UI retains it while the page is open.
+
+The generated OpenAPI documents are also available directly:
+
+* JSON: `http://localhost:8080/v3/api-docs/jalkrantikus-api`
+* YAML: `http://localhost:8080/v3/api-docs/jalkrantikus-api.yaml`
 
 ## API and login flow
 
