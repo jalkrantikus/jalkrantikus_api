@@ -7,13 +7,17 @@ Spring Boot/MongoDB API providing passwordless Indian mobile-number authenticati
 * Java 17, Maven 3.9+, and MongoDB 6+.
 * `MONGODB_URI` (for example `mongodb://localhost:27017/jalkrantikus`).
 * `JWT_SECRET`: **required**, random, and at least 32 bytes. Never commit it.
+* `TWO_FACTOR_API_KEY`: **required outside the `dev` profile**. Use the API key from a
+  [2Factor.in](https://2factor.in/) trial account; OTP sends consume only the free credits available on that account.
+* Optional: `TWO_FACTOR_TEMPLATE_NAME` for an approved 2Factor OTP template. Leave it unset to use the provider default.
 * Optional: `JWT_EXPIRATION` (milliseconds; default `86400000`), `OTP_LENGTH` (default `6`), `OTP_EXPIRY_MINUTES` (default `5`), `OTP_MAX_ATTEMPTS` (default `5`), and `OTP_RESEND_INTERVAL_SECONDS` (default `30`).
 
-The `dev` Spring profile enables the development OTP sender, which logs the OTP and a masked mobile suffix. Do not enable this profile in production. The non-development provider deliberately rejects delivery until an SMS-backed `OtpProvider` is supplied; this fail-closed behavior prevents accidental OTP disclosure.
+The `dev` Spring profile enables the development OTP sender, which logs the OTP and a masked mobile suffix. Do not enable this profile in production. Every other profile sends the application-generated OTP through 2Factor's SMS API. There is no paid-provider fallback: when the trial credits are exhausted or 2Factor rejects a request, the endpoint returns `503 Service Unavailable` and removes the unsent OTP record.
 
 ```bash
 export MONGODB_URI='mongodb://localhost:27017/jalkrantikus'
 export JWT_SECRET="$(openssl rand -base64 48)"
+export TWO_FACTOR_API_KEY='your-2factor-trial-api-key'
 mvn spring-boot:run -Dspring-boot.run.profiles=dev
 ```
 
