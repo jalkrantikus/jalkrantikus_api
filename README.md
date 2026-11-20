@@ -1,11 +1,11 @@
 # Jalkrantikus API
 
-Spring Boot/MongoDB API providing passwordless Indian mobile-number authentication and authenticated profile management.
+Spring Boot/PostgreSQL API providing passwordless Indian mobile-number authentication and authenticated profile management.
 
 ## Requirements and configuration
 
-* Java 17, Maven 3.9+, and MongoDB 6+.
-* `MONGODB_URI` (for example `mongodb://localhost:27017/jalkrantikus`).
+* Java 17, Maven 3.9+, and PostgreSQL 14+ with an empty `jalkrantikus` database (`createdb -U postgres jalkrantikus`).
+* `DB_PASSWORD`: **required**, password for the database user. Optional: `DB_URL` (default `jdbc:postgresql://localhost:5432/jalkrantikus`) and `DB_USERNAME` (default `postgres`).
 * `JWT_SECRET`: **required**, random, and at least 32 bytes. Never commit it.
 * `TWO_FACTOR_API_KEY`: 2Factor.in API key, required outside the `dev` profile to deliver OTPs by SMS. Optional: `TWO_FACTOR_TEMPLATE_NAME` (default `JKUSOTPVERIFICATION`) and `TWO_FACTOR_BASE_URL` (default `https://2factor.in`).
 * Instead of exporting these, you can copy `secrets.properties.example` to `secrets.properties` in the project root (git-ignored) and fill it in. Real environment variables take precedence.
@@ -14,7 +14,7 @@ Spring Boot/MongoDB API providing passwordless Indian mobile-number authenticati
 The `dev` Spring profile enables the development OTP sender, which logs the OTP and a masked mobile suffix. Do not enable this profile in production. Outside `dev`, OTPs are sent by SMS through 2Factor.in using the configured template; if the API key or template is missing, or the gateway fails, delivery is rejected with 503 (fail closed).
 
 ```bash
-export MONGODB_URI='mongodb://localhost:27017/jalkrantikus'
+export DB_PASSWORD='<postgres password>'
 export JWT_SECRET="$(openssl rand -base64 48)"
 mvn spring-boot:run -Dspring-boot.run.profiles=dev
 ```
@@ -63,9 +63,9 @@ The Android client sends a mobile number, displays the OTP entry screen, then se
 
 ## Persistence and security decisions
 
-MongoDB automatically creates a unique index on `users.mobileNumber`, a lookup index on `otp_verifications.mobileNumber`, and a TTL index on `otp_verifications.expiresAt`. OTP data is separate from users. New issuance invalidates the prior active OTP; BCrypt stores only salted hashes; successful/expired/exhausted codes are invalidated. Generation uses `SecureRandom`, resend and verification attempts are limited, timestamps use UTC, and JWT subject is the user ID. The profile request has no user-ID or mobile-number field, so ownership comes exclusively from the verified JWT.
+Flyway creates the schema from `src/main/resources/db/migration` on startup, and Hibernate only validates it (`ddl-auto=validate`); add a new `V<n>__*.sql` migration for every schema change. The schema has a unique constraint on `users.mobile_number`, a partial index for looking up the latest active OTP per number, and an index on `otp_verifications.expires_at`. OTP data is separate from users. New issuance invalidates the prior active OTP; BCrypt stores only salted hashes; successful/expired/exhausted codes are invalidated. Generation uses `SecureRandom`, resend and verification attempts are limited, timestamps are stored as UTC `timestamptz`, and JWT subject is the user ID (a UUID). The profile request has no user-ID or mobile-number field, so ownership comes exclusively from the verified JWT.
 
-MongoDB's TTL monitor removes expired records asynchronously; application code independently enforces expiry, so an expired OTP can never be used while waiting for deletion. The service serializes OTP operations within one application instance. For horizontally scaled deployment, add an atomic conditional MongoDB update/unique partial-index strategy as part of the deployment design.
+`ExpiredOtpCleanupJob` deletes expired OTP rows every 15 minutes (`otp.cleanup-interval`); application code independently enforces expiry, so an expired OTP can never be used while waiting for deletion. The service serializes OTP operations within one application instance. For horizontally scaled deployment, add row locking (`SELECT ... FOR UPDATE`) or an atomic conditional update as part of the deployment design.
 
 ## Tests
 
@@ -73,4 +73,4 @@ MongoDB's TTL monitor removes expired records asynchronously; application code i
 JWT_SECRET='a-test-secret-that-is-at-least-thirty-two-bytes' mvn test
 ```
 
-Unit tests cover secure generation/hashing, success/reuse, expiry, attempt and resend limits, JWT validity/expiry, and authenticated profile ownership. Repository metadata supplies MongoDB indexes; run the application against a disposable MongoDB instance in CI to validate repository/index creation without adding an embedded database technology.
+Unit tests cover secure generation/hashing, success/reuse, expiry, attempt and resend limits, JWT validity/expiry, and authenticated profile ownership. Run the application against a disposable PostgreSQL database in CI to validate the Flyway migrations and Hibernate mapping.

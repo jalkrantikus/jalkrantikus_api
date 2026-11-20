@@ -13,9 +13,9 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 @Service
-public class MongoOtpService implements OtpService {
+public class DatabaseOtpService implements OtpService {
  private final OtpVerificationRepository repository; private final OtpProvider provider; private final PasswordEncoder encoder; private final OtpProperties properties; private final Clock clock; private final SecureRandom random=new SecureRandom();
- public MongoOtpService(OtpVerificationRepository r,OtpProvider p,PasswordEncoder e,OtpProperties props,Clock clock){repository=r;provider=p;encoder=e;properties=props;this.clock=clock;}
+ public DatabaseOtpService(OtpVerificationRepository r,OtpProvider p,PasswordEncoder e,OtpProperties props,Clock clock){repository=r;provider=p;encoder=e;properties=props;this.clock=clock;}
  @Override public synchronized void sendOtp(String mobile){
    Instant now=clock.instant(); repository.findFirstByMobileNumberAndVerifiedFalseOrderByCreatedAtDesc(mobile).ifPresent(old->{
      if(old.getCreatedAt().plusSeconds(properties.resendIntervalSeconds()).isAfter(now)) throw new ApiException(HttpStatus.TOO_MANY_REQUESTS,"Please wait before requesting another OTP");
