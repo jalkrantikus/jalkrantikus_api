@@ -7,9 +7,11 @@ Spring Boot/MongoDB API providing passwordless Indian mobile-number authenticati
 * Java 17, Maven 3.9+, and MongoDB 6+.
 * `MONGODB_URI` (for example `mongodb://localhost:27017/jalkrantikus`).
 * `JWT_SECRET`: **required**, random, and at least 32 bytes. Never commit it.
+* `TWO_FACTOR_API_KEY`: 2Factor.in API key, required outside the `dev` profile to deliver OTPs by SMS. Optional: `TWO_FACTOR_TEMPLATE_NAME` (default `JKUSOTPVERIFICATION`) and `TWO_FACTOR_BASE_URL` (default `https://2factor.in`).
+* Instead of exporting these, you can copy `secrets.properties.example` to `secrets.properties` in the project root (git-ignored) and fill it in. Real environment variables take precedence.
 * Optional: `JWT_EXPIRATION` (milliseconds; default `86400000`), `OTP_LENGTH` (default `6`), `OTP_EXPIRY_MINUTES` (default `5`), `OTP_MAX_ATTEMPTS` (default `5`), and `OTP_RESEND_INTERVAL_SECONDS` (default `30`).
 
-The `dev` Spring profile enables the development OTP sender, which logs the OTP and a masked mobile suffix. Do not enable this profile in production. The non-development provider deliberately rejects delivery until an SMS-backed `OtpProvider` is supplied; this fail-closed behavior prevents accidental OTP disclosure.
+The `dev` Spring profile enables the development OTP sender, which logs the OTP and a masked mobile suffix. Do not enable this profile in production. Outside `dev`, OTPs are sent by SMS through 2Factor.in using the configured template; if the API key or template is missing, or the gateway fails, delivery is rejected with 503 (fail closed).
 
 ```bash
 export MONGODB_URI='mongodb://localhost:27017/jalkrantikus'
