@@ -1,0 +1,7 @@
+# The API reads every pump's telemetry.
+user jalkrantikus-api
+topic read pumps/+/telemetry
+
+# Each pump gateway logs in with username = its deviceId and may publish only its own telemetry.
+# This is what lets the API trust the deviceId in the topic.
+pattern write pumps/%u/telemetry

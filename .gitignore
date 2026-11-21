@@ -29,3 +29,7 @@ target/
 
 # Local secrets
 secrets.properties
+
+# Local MQTT broker passwords
+mqtt/mosquitto/passwd
+mqtt/mosquitto/mosquitto.db
