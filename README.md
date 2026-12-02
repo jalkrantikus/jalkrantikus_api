@@ -4,33 +4,52 @@ Spring Boot/PostgreSQL API providing passwordless Indian mobile-number authentic
 
 ## Requirements and configuration
 
-* Java 17, Maven 3.9+, and PostgreSQL 14+ with an empty `jalkrantikus` database (`createdb -U postgres jalkrantikus`).
-* `DB_PASSWORD`: **required**, password for the database user. Optional: `DB_URL` (default `jdbc:postgresql://localhost:5432/jalkrantikus`) and `DB_USERNAME` (default `postgres`).
-* `JWT_SECRET`: **required**, random, and at least 32 bytes. Never commit it.
-* `TWO_FACTOR_API_KEY`: 2Factor.in API key, required outside the `dev` profile to deliver OTPs by SMS. Optional: `TWO_FACTOR_TEMPLATE_NAME` (default `JKUSOTPVERIFICATION`) and `TWO_FACTOR_BASE_URL` (default `https://2factor.in`).
-* Instead of exporting these, you can copy `secrets.properties.example` to `secrets.properties` in the project root (git-ignored) and fill it in. Real environment variables take precedence.
-* Optional: `JWT_EXPIRATION` (milliseconds; default `86400000`), `OTP_LENGTH` (default `6`), `OTP_EXPIRY_MINUTES` (default `5`), `OTP_MAX_ATTEMPTS` (default `5`), and `OTP_RESEND_INTERVAL_SECONDS` (default `30`).
+* Java 17, Maven 3.9+, and PostgreSQL 14+ with an empty `jalkranti` database (`createdb -U postgres jalkranti`).
 
-The `dev` Spring profile enables the development OTP sender, which logs the OTP and a masked mobile suffix. Do not enable this profile in production. Outside `dev`, OTPs are sent by SMS through 2Factor.in using the configured template; if the API key or template is missing, or the gateway fails, delivery is rejected with 503 (fail closed).
+### Environments
+
+Every run needs exactly one environment profile, set with `spring.profiles.active` or `SPRING_PROFILES_ACTIVE`. The app refuses to start with none, more than one, or an unknown one.
+
+| | `local` | `dev` | `prod` |
+|---|---|---|---|
+| Where | A developer's machine | Shared dev/test server | Live server |
+| Config file | `application-local.properties` | `application-dev.properties` | `application-prod.properties` |
+| OTP | Logged and returned as `devOtp` (no SMS) | SMS via 2Factor (`OTP_DELIVERY=log` possible) | SMS only; `log` is refused at startup |
+| Database | Defaults to `localhost:5432/jalkranti`, user `postgres` | Defaults to `localhost:5432/jalkranti`, user `jalkranti` | `DB_URL` and `DB_USERNAME` required |
+| MQTT | On, `tcp://localhost:1883` | On, `tcp://127.0.0.1:1883` | On, `tcp://127.0.0.1:1883`; `MQTT_PASSWORD` required |
+| Swagger | On | On | Off unless `SWAGGER_ENABLED=true` |
+| Logging | `com.jalkrantikus` at DEBUG | INFO | INFO |
+
+`application.properties` holds settings shared by all three. Secrets never go in these files.
+
+### Secrets and variables
+
+* `DB_PASSWORD` and `JWT_SECRET` (random, at least 32 bytes): **required** everywhere.
+* `TWO_FACTOR_API_KEY`: required wherever OTPs go by SMS (always in `prod`). Optional: `TWO_FACTOR_TEMPLATE_NAME` (default `JKUSOTPVERIFICATION`), `TWO_FACTOR_BASE_URL` (default `https://2factor.in`).
+* `MQTT_PASSWORD`: the API's broker login (see "Pump telemetry over MQTT").
+* On a developer machine, copy `secrets.properties.example` to `secrets.properties` in the project root (git-ignored) and fill it in; it already selects the `local` profile. On servers, set `SPRING_PROFILES_ACTIVE` and the variables in the service's environment instead. Real environment variables always win over the file.
+* Optional everywhere: `SERVER_PORT` (default `8081`), `OTP_DELIVERY` (`sms` or `log`), `JWT_EXPIRATION` (ms, default `86400000`), `OTP_LENGTH` (`6`), `OTP_EXPIRY_MINUTES` (`5`), `OTP_MAX_ATTEMPTS` (`5`), `OTP_RESEND_INTERVAL_SECONDS` (`30`).
+
+With `OTP_DELIVERY=log` (the `local` default) no SMS is sent: the OTP is written to the log and `POST /api/auth/send-otp` returns it as `devOtp`, so you can copy it straight from Swagger. Anyone who can reach such a server can log in as any number, which is why `prod` refuses it. With `sms`, OTPs go through 2Factor.in using the configured template; if the API key or template is missing, or the gateway fails, delivery is rejected with 503 (fail closed).
+
+In IntelliJ, either rely on `secrets.properties` or set **Active profiles: `local`** (or VM option `-Dspring.profiles.active=local`) in the run configuration. From a terminal:
 
 ```bash
-export DB_PASSWORD='<postgres password>'
-export JWT_SECRET="$(openssl rand -base64 48)"
-mvn spring-boot:run -Dspring-boot.run.profiles=dev
+mvn spring-boot:run -Dspring-boot.run.profiles=local
 ```
 
 ## API documentation
 
 With the application running, open Swagger UI at
-`http://localhost:8080/swagger-ui.html`. The UI documents the `/api/**`
+`http://localhost:8081/swagger-ui.html`. The UI documents the `/api/**`
 endpoints and includes an **Authorize** button for calling protected endpoints
 with the JWT returned by `/api/auth/verify-otp`. Paste the token into the bearer
 authorization dialog; the UI retains it while the page is open.
 
 The generated OpenAPI documents are also available directly:
 
-* JSON: `http://localhost:8080/v3/api-docs/jalkrantikus-api`
-* YAML: `http://localhost:8080/v3/api-docs/jalkrantikus-api.yaml`
+* JSON: `http://localhost:8081/v3/api-docs/jalkrantikus-api`
+* YAML: `http://localhost:8081/v3/api-docs/jalkrantikus-api.yaml`
 
 ## API and login flow
 
@@ -43,20 +62,20 @@ The generated OpenAPI documents are also available directly:
 | PUT | `/api/users/me/profile` | Bearer | Complete/update current profile |
 
 ```bash
-# 1. In dev, read the generated code from the application log.
-curl -X POST http://localhost:8080/api/auth/send-otp \
+# 1. In the local profile, the response contains the code as devOtp (it is also logged).
+curl -X POST http://localhost:8081/api/auth/send-otp \
   -H 'Content-Type: application/json' -d '{"mobileNumber":"9876543210"}'
 
 # 2. Exchange the one-time code for a JWT.
-curl -X POST http://localhost:8080/api/auth/verify-otp \
+curl -X POST http://localhost:8081/api/auth/verify-otp \
   -H 'Content-Type: application/json' -d '{"mobileNumber":"9876543210","otp":"123456"}'
 
 # 3. Complete the profile using accessToken from step 2.
-curl -X PUT http://localhost:8080/api/users/me/profile \
+curl -X PUT http://localhost:8081/api/users/me/profile \
   -H 'Content-Type: application/json' -H "Authorization: Bearer $TOKEN" \
   -d '{"firstName":"Dnyan","lastName":"Patil","village":"Diksal","taluka":"Kalamb","district":"Dharashiv","state":"Maharashtra","pincode":"413507"}'
 
-curl http://localhost:8080/api/users/me -H "Authorization: Bearer $TOKEN"
+curl http://localhost:8081/api/users/me -H "Authorization: Bearer $TOKEN"
 ```
 
 The Android client sends a mobile number, displays the OTP entry screen, then securely stores the returned JWT. It routes to mandatory profile completion when `user.profileCompleted` is `false`, otherwise to home. Every protected call sends `Authorization: Bearer <token>`. Logout consists of deleting the token on the device; the endpoint does not create server sessions.
@@ -112,7 +131,7 @@ If port 1883 is busy, the installer's Windows service is running; stop it with `
 & "C:\Program Files\mosquitto\mosquitto_pub.exe" -u PUMP-001 -P '<pump password>' -q 1 -t pumps/PUMP-001/telemetry -m '{\"voltageR\":231,\"voltageY\":230,\"voltageB\":232,\"currentR\":12,\"currentY\":12,\"currentB\":12.5,\"frequency\":50,\"fault\":0}'
 ```
 
-Then set `MQTT_ENABLED=true`, `MQTT_USERNAME=jalkrantikus-api` and `MQTT_PASSWORD` (environment or `secrets.properties`) and start the API. Optional: `MQTT_BROKER_URL` (default `tcp://localhost:1883`; use `ssl://host:8883` in production), `MQTT_CLIENT_ID` (default `jalkrantikus-api`, must be unique per running instance), `MQTT_TOPIC` (default `pumps/+/telemetry`; with several API instances use a shared subscription such as `$share/api/pumps/+/telemetry`) and `MQTT_QOS` (default `1`). With `MQTT_ENABLED=false` (the default) the API runs without a broker.
+Then set `MQTT_PASSWORD` (environment or `secrets.properties`) and start the API. MQTT is on by default in the `local`, `dev` and `prod` profiles; set `MQTT_ENABLED=false` to run without a broker. Optional: `MQTT_USERNAME` (default `jalkrantikus-api`), `MQTT_BROKER_URL` (default `tcp://localhost:1883` locally, `tcp://127.0.0.1:1883` on servers, where the broker runs on the same machine), `MQTT_CLIENT_ID` (default `jalkrantikus-api`, must be unique per running instance), `MQTT_TOPIC` (default `pumps/+/telemetry`; with several API instances use a shared subscription such as `$share/api/pumps/+/telemetry`) and `MQTT_QOS` (default `1`).
 
 The API never waits for the broker at startup: it retries every 10 s and reconnects automatically after drops. It uses a persistent session, so the broker queues QoS 1 readings while the API is down. Simulate a pump after registering `PUMP-001`:
 

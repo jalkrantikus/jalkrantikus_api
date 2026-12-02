@@ -26,8 +26,9 @@ public class AuthService {
         clock = c;
     }
 
-    public void send(String input) {
-        otp.sendOtp(mobile.normalize(input));
+    /** Returns the generated code; callers may expose it only when OTP delivery is "log". */
+    public String send(String input) {
+        return otp.sendOtp(mobile.normalize(input));
     }
 
     public AuthResponse verify(String input, String code) {

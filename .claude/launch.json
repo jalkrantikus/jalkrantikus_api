@@ -4,7 +4,7 @@
     {
       "name": "api-dev",
       "runtimeExecutable": "cmd",
-      "runtimeArgs": ["/c", "mvn", "-q", "spring-boot:run", "-Dspring-boot.run.profiles=dev", "-Dspring-boot.run.arguments=--server.port=8081"],
+      "runtimeArgs": ["/c", "mvn", "-q", "spring-boot:run", "-Dspring-boot.run.profiles=local", "-Dspring-boot.run.arguments=--server.port=8081"],
       "port": 8081,
       "url": "http://localhost:8081"
     }
