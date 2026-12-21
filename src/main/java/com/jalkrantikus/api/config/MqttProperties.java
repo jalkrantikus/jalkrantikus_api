@@ -13,11 +13,12 @@ import jakarta.validation.constraints.Min;
  * @param clientId  MQTT client id of this API instance; must be unique per running instance
  * @param username  the API's own broker user (blank for none)
  * @param password  the API's own broker password
- * @param topic     topic filter to subscribe to; may be a shared subscription such as $share/api/pumps/+/telemetry
+ * @param topic     telemetry topic filter to subscribe to; may be a shared subscription such as $share/api/pumps/+/telemetry
+ * @param ackTopic  command-acknowledgement topic filter to subscribe to (pumps/+/acks); blank to not receive acks
  * @param qos       subscription QoS (1 = at least once, recommended)
  */
 @Validated
 @ConfigurationProperties(prefix = "mqtt")
 public record MqttProperties(boolean enabled, String brokerUrl, String clientId, String username,
-                             String password, String topic, @Min(0) @Max(2) int qos) {
+                             String password, String topic, String ackTopic, @Min(0) @Max(2) int qos) {
 }

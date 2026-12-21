@@ -1,7 +1,11 @@
-# The API reads every pump's telemetry.
+# The API reads every pump's telemetry and command acks, and sends commands to every pump.
 user jalkrantikus-api
 topic read pumps/+/telemetry
+topic read pumps/+/acks
+topic write pumps/+/commands
 
-# Each pump gateway logs in with username = its deviceId and may publish only its own telemetry.
-# This is what lets the API trust the deviceId in the topic.
+# Each pump gateway logs in with username = its deviceId. It may publish only its own telemetry and acks,
+# and receive only its own commands. This is what lets the API trust the deviceId in the topic.
 pattern write pumps/%u/telemetry
+pattern write pumps/%u/acks
+pattern read pumps/%u/commands

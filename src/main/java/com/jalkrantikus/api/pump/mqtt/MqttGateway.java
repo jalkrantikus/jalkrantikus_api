@@ -7,6 +7,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import com.jalkrantikus.api.config.MqttProperties;
+import com.jalkrantikus.api.pump.service.CommandAckService;
 import com.jalkrantikus.api.pump.service.TelemetryIngestionService;
 import org.eclipse.paho.client.mqttv3.IMqttDeliveryToken;
 import org.eclipse.paho.client.mqttv3.MqttCallbackExtended;
@@ -22,26 +23,37 @@ import org.springframework.context.SmartLifecycle;
 import org.springframework.stereotype.Component;
 
 /**
- * Subscribes to pumps/+/telemetry and hands each message to {@link TelemetryIngestionService}.
- * The device id is taken from the topic, which the broker's ACL restricts to the device's own login.
+ * The API's single connection to the MQTT broker.
+ * <ul>
+ *   <li>Receives pumps/+/telemetry and hands each reading to {@link TelemetryIngestionService}.</li>
+ *   <li>Receives pumps/+/acks and hands each command outcome to {@link CommandAckService}.</li>
+ *   <li>Publishes commands to pumps/{deviceId}/commands ({@link PumpCommandPublisher}).</li>
+ * </ul>
+ * The device id is always taken from the topic, which the broker's ACL restricts to the device's own login.
  * Startup never waits for the broker: connection is retried in the background, and Paho reconnects after drops.
  */
 @Component
 @ConditionalOnProperty(prefix = "mqtt", name = "enabled", havingValue = "true")
-public class MqttTelemetrySubscriber implements SmartLifecycle, MqttCallbackExtended {
+public class MqttGateway implements SmartLifecycle, MqttCallbackExtended, PumpCommandPublisher {
     static final Pattern TELEMETRY_TOPIC = Pattern.compile("^pumps/([A-Za-z0-9_-]{3,64})/telemetry$");
+    static final Pattern ACK_TOPIC = Pattern.compile("^pumps/([A-Za-z0-9_-]{3,64})/acks$");
+    static final int COMMAND_QOS = 1;
     private static final long RETRY_SECONDS = 10;
-    private static final Logger log = LoggerFactory.getLogger(MqttTelemetrySubscriber.class);
+    /** Longest a publish waits for the broker's acknowledgement before the command is reported as failed. */
+    private static final long PUBLISH_TIMEOUT_MS = 10_000;
+    private static final Logger log = LoggerFactory.getLogger(MqttGateway.class);
 
     private final MqttProperties props;
     private final TelemetryIngestionService ingestion;
+    private final CommandAckService acks;
     private volatile boolean running;
-    private MqttClient client;
+    private volatile MqttClient client;
     private ScheduledExecutorService executor;
 
-    public MqttTelemetrySubscriber(MqttProperties props, TelemetryIngestionService ingestion) {
+    public MqttGateway(MqttProperties props, TelemetryIngestionService ingestion, CommandAckService acks) {
         this.props = props;
         this.ingestion = ingestion;
+        this.acks = acks;
     }
 
     @Override
@@ -52,6 +64,7 @@ public class MqttTelemetrySubscriber implements SmartLifecycle, MqttCallbackExte
             throw new IllegalStateException("Invalid MQTT broker URL or client id", e);
         }
         client.setCallback(this);
+        client.setTimeToWait(PUBLISH_TIMEOUT_MS);
         executor = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "mqtt-connect");
             t.setDaemon(true);
@@ -75,7 +88,7 @@ public class MqttTelemetrySubscriber implements SmartLifecycle, MqttCallbackExte
     private MqttConnectOptions options() {
         MqttConnectOptions o = new MqttConnectOptions();
         o.setAutomaticReconnect(true);
-        // Persistent session: the broker keeps QoS 1 readings queued while the API is down or restarting.
+        // Persistent session: the broker keeps QoS 1 readings and acks queued while the API is down or restarting.
         o.setCleanSession(false);
         o.setKeepAliveInterval(30);
         o.setConnectionTimeout(10);
@@ -90,13 +103,20 @@ public class MqttTelemetrySubscriber implements SmartLifecycle, MqttCallbackExte
     public void connectComplete(boolean reconnect, String serverURI) {
         // Subscribe off the Paho callback thread; blocking calls on it can deadlock the client.
         executor.execute(() -> {
-            try {
-                client.subscribe(props.topic(), props.qos());
-                log.info("Subscribed to {} (QoS {}){}", props.topic(), props.qos(), reconnect ? " after reconnect" : "");
-            } catch (MqttException e) {
-                log.error("Could not subscribe to {}: {}", props.topic(), e.getMessage());
-            }
+            subscribe(props.topic(), reconnect);
+            subscribe(props.ackTopic(), reconnect);
         });
+    }
+
+    /** Each filter separately, so a broker ACL that refuses one (e.g. acks not yet allowed) doesn't stop the other. */
+    private void subscribe(String filter, boolean reconnect) {
+        if (filter == null || filter.isBlank()) return;
+        try {
+            client.subscribe(filter, props.qos());
+            log.info("Subscribed to {} (QoS {}){}", filter, props.qos(), reconnect ? " after reconnect" : "");
+        } catch (MqttException e) {
+            log.error("Could not subscribe to {}: {}. Check the broker ACL allows the API to read it.", filter, e.getMessage());
+        }
     }
 
     @Override
@@ -109,20 +129,47 @@ public class MqttTelemetrySubscriber implements SmartLifecycle, MqttCallbackExte
         // Never throw from here: an exception makes Paho drop the connection.
         try {
             Matcher m = TELEMETRY_TOPIC.matcher(topic);
-            if (!m.matches()) {
-                log.warn("Ignoring message on unexpected topic {}", topic);
+            if (m.matches()) {
+                TelemetryIngestionService.Result result = ingestion.ingest(m.group(1), message.getPayload());
+                log.debug("Telemetry on {}: {}", topic, result);
                 return;
             }
-            TelemetryIngestionService.Result result = ingestion.ingest(m.group(1), message.getPayload());
-            log.debug("Telemetry on {}: {}", topic, result);
+            m = ACK_TOPIC.matcher(topic);
+            if (m.matches()) {
+                CommandAckService.Result result = acks.handle(m.group(1), message.getPayload());
+                log.debug("Command ack on {}: {}", topic, result);
+                return;
+            }
+            log.warn("Ignoring message on unexpected topic {}", topic);
         } catch (RuntimeException e) {
-            log.error("Failed to store telemetry from {}", topic, e);
+            log.error("Failed to process message from {}", topic, e);
         }
     }
 
     @Override
+    public void publishCommand(String deviceId, byte[] payload) {
+        MqttClient c = client;
+        if (c == null || !c.isConnected()) {
+            throw new CommandPublishException("Not connected to the MQTT broker", null);
+        }
+        MqttMessage message = new MqttMessage(payload);
+        message.setQos(COMMAND_QOS);
+        message.setRetained(false);
+        try {
+            // Blocks until the broker acknowledges (PUBACK) or PUBLISH_TIMEOUT_MS passes.
+            c.publish(commandTopic(deviceId), message);
+        } catch (MqttException e) {
+            throw new CommandPublishException("MQTT broker did not accept the command: " + e.getMessage(), e);
+        }
+    }
+
+    static String commandTopic(String deviceId) {
+        return "pumps/" + deviceId + "/commands";
+    }
+
+    @Override
     public void deliveryComplete(IMqttDeliveryToken token) {
-        // This client only subscribes.
+        // publishCommand waits for the broker's acknowledgement itself.
     }
 
     @Override

@@ -140,6 +140,45 @@ docker compose exec mosquitto mosquitto_pub -u PUMP-001 -P '<pump password>' -q 
   -m '{"voltageR":231,"voltageY":230,"voltageB":232,"currentR":12,"currentY":12,"currentB":12.5,"frequency":50,"fault":0}'
 ```
 
+## Pump commands (API → pump)
+
+The owner of a pump can send it one of a fixed set of commands. The API publishes it to the pump's own topic, and the gateway reports back what happened.
+
+```
+app --POST /api/pumps/{id}/commands--> API --pumps/{id}/commands (QoS 1)--> broker --> gateway
+app <--GET .../commands/{commandId}--- API <--pumps/{id}/acks (QoS 1)------ broker <-- gateway
+```
+
+| Method | Path | Authentication | Purpose |
+|---|---|---|---|
+| POST | `/api/pumps/{deviceId}/commands` | Bearer | Send `{"type":"START"}` or `{"type":"SET_INTERVAL","params":{"seconds":60}}`; 202 with the command |
+| GET | `/api/pumps/{deviceId}/commands/{commandId}` | Bearer | Status of one command |
+| GET | `/api/pumps/{deviceId}/commands` | Bearer | 50 most recent commands, newest first |
+
+| Type | Params | Valid for |
+|---|---|---|
+| `START`, `STOP`, `RESET_FAULT`, `REQUEST_READING` | none | 2 minutes |
+| `SET_INTERVAL` | `{"seconds": 10–3600}` | 24 hours |
+
+The list lives in `CommandType`; change it there when the gateway firmware supports different commands.
+
+**Message to the gateway** (topic `pumps/{deviceId}/commands`, QoS 1, not retained):
+
+```json
+{"commandId":"6b09d4b5-...","type":"SET_INTERVAL","params":{"seconds":60},"issuedAt":"2026-12-21T17:11:29Z","expiresAt":"2026-12-22T17:11:29Z"}
+```
+
+**Gateway's reply** (topic `pumps/{deviceId}/acks`, QoS 1): `{"commandId":"...","status":"received"}` as soon as it has the command, then `{"commandId":"...","status":"done"}` or `{"commandId":"...","status":"failed","message":"Dry run protection active"}`.
+
+**Status:** `PENDING` (saved) → `SENT` (the broker has it) → `ACKNOWLEDGED` (`received`) → `DONE` / `FAILED`. A command with no outcome by `expiresAt` becomes `EXPIRED` (checked every 30 s, `PUMP_COMMAND_EXPIRY_CHECK_INTERVAL` / `pump.command-expiry-check-interval`). A `done`/`failed` that arrives after expiry is still recorded, because the pump reports what it actually did. If the broker can't be reached, the request fails with 503 and the command is `FAILED`.
+
+**Rules:**
+
+* Only the pump's owner can send, at most 5 commands per pump per minute (429 beyond).
+* The broker queues a command while the gateway is offline, as long as the gateway uses a persistent session (clean session off, fixed client id) and subscribes at QoS 1. **The gateway must ignore a command whose `expiresAt` has passed.** This is what stops a START sent hours ago from switching a motor on when the gateway reconnects.
+* An ack only counts for a command that was sent to the same device, and the broker ACL lets each gateway read only its own commands and write only its own acks (`mqtt/mosquitto/acl`). After changing the ACL, restart Mosquitto.
+* `MQTT_ACK_TOPIC` (default `pumps/+/acks`) sets the API's ack subscription.
+
 ## Persistence and security decisions
 
 Flyway creates the schema from `src/main/resources/db/migration` on startup, and Hibernate only validates it (`ddl-auto=validate`); add a new `V<n>__*.sql` migration for every schema change. The schema has a unique constraint on `users.mobile_number`, a partial index for looking up the latest active OTP per number, and an index on `otp_verifications.expires_at`. OTP data is separate from users. New issuance invalidates the prior active OTP; BCrypt stores only salted hashes; successful/expired/exhausted codes are invalidated. Generation uses `SecureRandom`, resend and verification attempts are limited, timestamps are stored as UTC `timestamptz`, and JWT subject is the user ID (a UUID). The profile request has no user-ID or mobile-number field, so ownership comes exclusively from the verified JWT.
